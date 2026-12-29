@@ -67,6 +67,12 @@ export function resolveCourseConfig(course, activeMap = classes, archive = confi
   return { courseId: canvasId, ...rest };
 }
 
+/** Keep active Canvas courses first, including each archived fallback only once. */
+function listCanvasCourses(activeMap = classes, archive = config.courses) {
+  const active = Object.keys(activeMap).filter((key) => activeMap[key]?.canvas);
+  return [...new Set([...active, ...Object.keys(archive)])];
+}
+
 // Log file path
 const logFilePath = path.join(__dirname, "canvas-export-log.txt");
 
@@ -560,13 +566,7 @@ async function processCourse(courseName, options = {}) {
   const courseConfig = resolveCourseConfig(courseName);
   if (!courseConfig) {
     logError(`Course "${courseName}" not found in config.`);
-    log(
-      "Available courses:",
-      [
-        ...Object.keys(classes).filter((k) => classes[k].canvas),
-        ...Object.keys(config.courses),
-      ].join(", ")
-    );
+    log("Available courses:", listCanvasCourses().join(", "));
     return { success: false, courseName, error: "Course not found" };
   }
 
@@ -956,7 +956,7 @@ ${enrichPointHistory(studentEntries, postsByUrl)}`;
 /**
  * Parse command line arguments
  */
-function parseArgs(argv = process.argv.slice(2)) {
+function parseArgs(argv = process.argv.slice(2), activeMap = classes, archive = config.courses) {
   const args = argv;
   const options = {
     courses: [],
@@ -1006,7 +1006,7 @@ Examples:
   }
 
   if (options.all) {
-    options.courses = Object.keys(config.courses);
+    options.courses = listCanvasCourses(activeMap, archive);
   }
 
   return options;
@@ -1020,7 +1020,7 @@ async function main() {
 
   if (options.courses.length === 0) {
     console.error("Error: No courses specified. Use --course <name> or --all");
-    console.log("Available courses:", Object.keys(config.courses).join(", "));
+    console.log("Available courses:", listCanvasCourses().join(", "));
     process.exit(1);
   }
 
