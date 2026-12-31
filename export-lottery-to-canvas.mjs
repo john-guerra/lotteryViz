@@ -487,33 +487,6 @@ async function submitGrade(courseId, assignmentId, userId, grade, comment) {
 }
 
 /**
- * Create a lottery assignment if it doesn't exist
- */
-async function createLotteryAssignment(courseId, name = "Lottery Grade", assignmentGroupId = null) {
-  const endpoint = `/courses/${courseId}/assignments`;
-  const body = {
-    assignment: {
-      name,
-      points_possible: 100,
-      grading_type: "points",
-      submission_types: ["none"],
-      published: true,
-    },
-  };
-
-  if (assignmentGroupId) {
-    body.assignment.assignment_group_id = assignmentGroupId;
-  }
-
-  const result = await canvasRequest(endpoint, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-
-  return result;
-}
-
-/**
  * Verify grades were saved correctly by fetching them back from Canvas
  */
 async function verifyGrades(courseId, assignmentId, expectedGrades) {
@@ -573,15 +546,12 @@ async function processCourse(courseName, options = {}) {
   const {
     courseId: canvasId,
     lotteryAssignmentId,
-    participationGroupId,
   } = courseConfig;
 
   // Determine which assignment to use
   let assignmentId = lotteryAssignmentId;
 
-  // A null assignmentId is not an error: the live run (Step 7) finds or creates
-  // the assignment in Canvas. Dry runs never reach that code, so a preview for
-  // an unconfigured assignment still computes grades correctly.
+  // Resolve missing IDs only during a live export. A preview does not need an assignment.
 
   // Step 1: Get lottery data from MongoDB
   log("Fetching lottery data from MongoDB...");
@@ -820,33 +790,24 @@ async function processCourse(courseName, options = {}) {
       log("\n--- Checking for Existing Assignment ---");
       assignmentName = "Lottery Grade";
       try {
-        // Check for existing assignment first
         const existing = await findExistingAssignment(canvasId, assignmentName);
-        if (existing) {
-          assignmentId = existing.id;
-          assignmentGroupName = getGroupName(existing.assignment_group_id);
-          log(`  Found existing assignment: "${assignmentName}" (ID: ${assignmentId})`);
-          log(`  Assignment group: ${assignmentGroupName}`);
-          logChange(`ASSIGNMENT FOUND: "${assignmentName}" (ID: ${assignmentId}) in group "${assignmentGroupName}"`);
-        } else {
-          log("  No existing assignment found, creating new one...");
-          const newAssignment = await createLotteryAssignment(
-            canvasId,
-            assignmentName,
-            participationGroupId
+        if (!existing) {
+          // A missing name may mean the instructor renamed the assignment.
+          const source = classes[courseName]?.canvas ? "front/src/students.mjs" : "canvas-config.json";
+          throw new Error(
+            `No "${assignmentName}" assignment found for ${courseName}. Check Canvas for a renamed assignment ` +
+            `or create one if needed, then set lotteryAssignmentId in ${source} and retry. No grades were submitted.`
           );
-          assignmentId = newAssignment.id;
-          assignmentGroupName = getGroupName(newAssignment.assignment_group_id);
-          log(`  Created assignment ID: ${assignmentId}`);
-          log(`  Assignment group: ${assignmentGroupName}`);
-          log(
-            `  Update canvas-config.json with: "lotteryAssignmentId": ${assignmentId}`
-          );
-          logChange(`ASSIGNMENT CREATED: "${assignmentName}" (ID: ${assignmentId}) in group "${assignmentGroupName}"`);
         }
+        assignmentId = existing.id;
+        assignmentGroupName = getGroupName(existing.assignment_group_id);
+        log(`  Found existing assignment: "${assignmentName}" (ID: ${assignmentId})`);
+        log(`  Assignment group: ${assignmentGroupName}`);
+        logChange(`ASSIGNMENT FOUND: "${assignmentName}" (ID: ${assignmentId}) in group "${assignmentGroupName}"`);
       } catch (error) {
-        logChange(`ERROR: Failed to create assignment for ${courseName}: ${error.message}`);
-        return { success: false, error: error.message };
+        logError(error.message);
+        logChange(`ERROR: Failed to resolve assignment for ${courseName}: ${error.message}`);
+        return { success: false, courseName, error: error.message };
       }
     } else {
       // Assignment ID was provided in config, fetch its details for logging
